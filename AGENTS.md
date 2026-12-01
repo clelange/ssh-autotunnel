@@ -140,6 +140,8 @@
 
 The profile dashboard, sidebar menu, and menu-bar controls share one state-dependent tunnel or hop action. Connect All uses the same eligibility as individual profiles. Disconnect All includes pending connections and standalone hops. The isolated UI check exercised Connect, Cancel while connecting, Disconnect and Reconnect after a successful SOCKS5 handshake, and Connect again after disconnecting. The focused suites and all 462 XCTest cases passed.
 
+Force Disconnect becomes available when the manager still tracks an SSH process after its automatic SIGKILL. A retry checks the profile and process ID on the manager queue. In an isolated app, suspending the local SSH child produced an unhealthy tunnel. Disconnect showed a disabled Stopping… button, sent SIGTERM, escalated to SIGKILL two seconds later, and returned to Connect after exit. The 62 focused tests and all 467 XCTest cases passed, including simulated failed force stops, pooled ownership, cancellation during restart, and both termination/output callback orders.
+
 Last full package verification:
 
 ```sh

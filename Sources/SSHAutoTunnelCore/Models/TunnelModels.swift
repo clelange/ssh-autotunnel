@@ -435,13 +435,20 @@ public struct TunnelProfile: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public enum SSHStopFailure: String, Codable, Sendable {
+    case processStillRunning
+}
+
 public struct TunnelRuntimeStatus: Codable, Equatable, Sendable {
     public var profileID: UUID
     public var health: TunnelHealth
     public var message: String
     public var pid: Int32?
     public var effectiveLocalSocksPort: Int?
+    public var stopFailure: SSHStopFailure?
     public var lastChanged: Date
+
+    public var retryStopPID: Int32? { stopFailure == .processStillRunning ? pid : nil }
 
     public init(
         profileID: UUID,
@@ -449,6 +456,7 @@ public struct TunnelRuntimeStatus: Codable, Equatable, Sendable {
         message: String = "Stopped",
         pid: Int32? = nil,
         effectiveLocalSocksPort: Int? = nil,
+        stopFailure: SSHStopFailure? = nil,
         lastChanged: Date = Date()
     ) {
         self.profileID = profileID
@@ -456,6 +464,7 @@ public struct TunnelRuntimeStatus: Codable, Equatable, Sendable {
         self.message = message
         self.pid = pid
         self.effectiveLocalSocksPort = effectiveLocalSocksPort
+        self.stopFailure = stopFailure
         self.lastChanged = lastChanged
     }
 }
@@ -468,7 +477,10 @@ public struct HopRuntimeStatus: Codable, Equatable, Sendable {
     public var pid: Int32?
     public var ownership: HopMasterOwnership?
     public var issue: HopConnectionIssue?
+    public var stopFailure: SSHStopFailure?
     public var lastChanged: Date
+
+    public var retryStopPID: Int32? { stopFailure == .processStillRunning ? pid : nil }
 
     public init(
         profileID: UUID,
@@ -478,6 +490,7 @@ public struct HopRuntimeStatus: Codable, Equatable, Sendable {
         pid: Int32? = nil,
         ownership: HopMasterOwnership? = nil,
         issue: HopConnectionIssue? = nil,
+        stopFailure: SSHStopFailure? = nil,
         lastChanged: Date = Date()
     ) {
         self.profileID = profileID
@@ -487,6 +500,7 @@ public struct HopRuntimeStatus: Codable, Equatable, Sendable {
         self.pid = pid
         self.ownership = ownership
         self.issue = issue
+        self.stopFailure = stopFailure
         self.lastChanged = lastChanged
     }
 }

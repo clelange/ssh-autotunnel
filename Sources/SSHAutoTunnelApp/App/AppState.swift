@@ -169,11 +169,13 @@ final class AppState: ObservableObject {
     func tunnelActions(for profile: TunnelProfile) -> ConnectionActionAvailability {
         let id = profile.id
         let direct = isDirectAccessActive(for: id)
+        let status = status(for: profile)
         return ConnectionActionAvailability(
-            health: status(for: profile).health,
+            health: status.health,
             allowsLaunch: networkPathIsStable && !direct,
             hasPendingStart: pendingTunnelStartTokens[id] != nil || networkDeferredTunnelProfileIDs.contains(id)
-                || (direct && connectionIntent.shouldResumeTunnel(id))
+                || (direct && connectionIntent.shouldResumeTunnel(id)),
+            retryStopPID: status.retryStopPID
         )
     }
 
@@ -185,7 +187,8 @@ final class AppState: ObservableObject {
             health: hop.health,
             allowsLaunch: networkPathIsStable && !direct,
             hasPendingStart: networkDeferredHopProfileIDs.contains(id)
-                || (direct && connectionIntent.desiredStandaloneHopProfileIDs.contains(id))
+                || (direct && connectionIntent.desiredStandaloneHopProfileIDs.contains(id)),
+            retryStopPID: hop.retryStopPID
         )
     }
 
@@ -305,12 +308,13 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func disconnect(_ profile: TunnelProfile) {
+    func disconnect(_ profile: TunnelProfile, retryingPID: Int32? = nil) {
+        if let retryingPID, statuses[profile.id]?.retryStopPID != retryingPID { return }
         connectionIntent.cancelTunnel(profile.id)
         networkDeferredTunnelProfileIDs.remove(profile.id)
         pendingTunnelStartTokens[profile.id] = nil
         lastProxyMessage = "\(profile.name): Disconnect requested"
-        tunnelManager.stop(profileID: profile.id)
+        tunnelManager.stop(profileID: profile.id, retryingPID: retryingPID)
     }
 
     @discardableResult
@@ -380,12 +384,13 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func disconnectHop(_ profile: TunnelProfile) {
+    func disconnectHop(_ profile: TunnelProfile, retryingPID: Int32? = nil) {
+        if let retryingPID, hopStatuses[profile.id]?.retryStopPID != retryingPID { return }
         connectionIntent.cancelStandaloneHop(profile.id)
         networkDeferredHopProfileIDs.remove(profile.id)
         pendingTunnelStartTokens[profile.id] = nil
         lastProxyMessage = "\(profile.name): Hop disconnect requested; terminal sessions sharing this master may close"
-        hopManager.stop(profileID: profile.id)
+        hopManager.stop(profileID: profile.id, retryingPID: retryingPID)
     }
 
     @discardableResult
@@ -1490,7 +1495,8 @@ final class AppState: ObservableObject {
                     previous: previous?.health,
                     current: status.health,
                     kind: .hop,
-                    message: status.message
+                    message: status.message,
+                    stopFailure: status.stopFailure
                 )
             }
         }
@@ -1546,7 +1552,8 @@ final class AppState: ObservableObject {
                     previous: previous?.health,
                     current: status.health,
                     kind: .tunnel,
-                    message: status.message
+                    message: status.message,
+                    stopFailure: status.stopFailure
                 )
             }
             self.writePACCopy()
@@ -1568,8 +1575,15 @@ final class AppState: ObservableObject {
         previous: TunnelHealth?,
         current: TunnelHealth,
         kind: ConnectionKind,
-        message: String
+        message: String,
+        stopFailure: SSHStopFailure? = nil
     ) {
+        if stopFailure != nil {
+            if profile.notificationPolicy != .disabled, previous != current {
+                notifications.deliverStatusChange(kind: kind, profileID: profile.id, profileName: profile.name, health: current, message: message)
+            }
+            return
+        }
         switch profile.notificationPolicy {
         case .disabled:
             return

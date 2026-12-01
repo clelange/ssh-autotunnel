@@ -183,8 +183,9 @@ public final class TunnelManager {
         }
     }
 
-    public func stop(profileID: UUID) {
+    public func stop(profileID: UUID, retryingPID: Int32? = nil) {
         queue.async {
+            if let retryingPID, self.statuses[profileID]?.retryStopPID != retryingPID { return }
             self.reconnectTokens[profileID] = nil
             self.reconnectAttempts[profileID] = nil
             self.pendingReconnects[profileID] = nil
@@ -611,9 +612,23 @@ public final class TunnelManager {
     }
 
     private func stopLocked(profileID: UUID, updateStatus: Bool, reason: ManagedTunnel.StopReason) {
+        if updateStatus, let pid = statuses[profileID]?.retryStopPID {
+            guard let managed = terminatingProcesses[pid],
+                  managed.profile.id == profileID, managed.stopUpdatesStatus else { return }
+            updateStatusLocked(profileID, .stopping, "Retrying force termination", pid: pid, effectiveLocalSocksPort: managed.runtimeProfile.localSocksPort)
+            forceKillIfStillStoppingLocked(managed)
+            return
+        }
         guard let managed = processes.removeValue(forKey: profileID) else {
             if updateStatus {
                 if let stopping = terminatingProcesses.values.first(where: { $0.profile.id == profileID }) {
+                    if !stopping.stopUpdatesStatus {
+                        // The original stop may already have exhausted its watchdog during a restart.
+                        queue.asyncAfter(deadline: .now() + stopForceKillDelay) { [weak self] in
+                            self?.forceKillIfStillStoppingLocked(stopping)
+                        }
+                    }
+                    stopping.stopUpdatesStatus = true
                     updateStatusLocked(
                         profileID,
                         .stopping,
@@ -677,7 +692,8 @@ public final class TunnelManager {
                 .failed,
                 "Could not stop SSH process after SIGKILL",
                 pid: managed.session.processIdentifier,
-                effectiveLocalSocksPort: managed.runtimeProfile.localSocksPort
+                effectiveLocalSocksPort: managed.runtimeProfile.localSocksPort,
+                stopFailure: .processStillRunning
             )
         }
     }
@@ -957,7 +973,8 @@ public final class TunnelManager {
         _ health: TunnelHealth,
         _ message: String,
         pid: Int32?,
-        effectiveLocalSocksPort: Int? = nil
+        effectiveLocalSocksPort: Int? = nil,
+        stopFailure: SSHStopFailure? = nil
     ) {
         let previous = statuses[profileID]
         let status = TunnelRuntimeStatus(
@@ -965,7 +982,8 @@ public final class TunnelManager {
             health: health,
             message: message,
             pid: pid,
-            effectiveLocalSocksPort: effectiveLocalSocksPort
+            effectiveLocalSocksPort: effectiveLocalSocksPort,
+            stopFailure: stopFailure
         )
         statuses[profileID] = status
         if previous?.health != health || previous?.message != message || previous?.pid != pid || previous?.effectiveLocalSocksPort != effectiveLocalSocksPort {

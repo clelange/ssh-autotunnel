@@ -37,4 +37,12 @@ final class ConnectionActionAvailabilityTests: XCTestCase {
             }
         }
     }
+
+    func testFailedStopOffersForceDisconnectEvenOfflineOrWithADeferredStart() {
+        let actions = ConnectionActionAvailability(health: .failed, allowsLaunch: false, hasPendingStart: true, retryStopPID: 123)
+        XCTAssertEqual(actions.primaryAction, .retryStop(pid: 123))
+        XCTAssertTrue(actions.canDisconnect)
+        XCTAssertFalse(actions.canConnect)
+        XCTAssertFalse(actions.canReconnect)
+    }
 }

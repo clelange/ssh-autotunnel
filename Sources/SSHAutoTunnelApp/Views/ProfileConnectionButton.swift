@@ -25,6 +25,8 @@ struct ProfileConnectionButton: View {
                 case (.hop, .connect): appState.connectHop(profile)
                 case (.tunnel, .disconnect), (.tunnel, .cancel): appState.disconnect(profile)
                 case (.hop, .disconnect), (.hop, .cancel): appState.disconnectHop(profile)
+                case (.tunnel, .retryStop(let pid)): appState.disconnect(profile, retryingPID: pid)
+                case (.hop, .retryStop(let pid)): appState.disconnectHop(profile, retryingPID: pid)
                 case (_, .stopping): break
                 }
             } label: {
@@ -49,10 +51,14 @@ struct ProfileConnectionButton: View {
         case .disconnect: return "Disconnect\(subject)"
         case .cancel: return "Cancel\(subject)"
         case .stopping: return "Stopping\(subject)…"
+        case .retryStop: return "Force Disconnect\(subject)"
         }
     }
 
     private func help(for actions: ConnectionActionAvailability) -> String {
+        if case .retryStop = actions.primaryAction {
+            return "The SSH process is still running after a stop request. Retry force termination."
+        }
         if actions.primaryAction == .connect && appState.isDirectAccessActive(for: profile.id) {
             return "Connection paused by a Direct Network."
         }
@@ -76,6 +82,7 @@ private extension ConnectionActionAvailability.PrimaryAction {
         case .disconnect: "stop.fill"
         case .cancel: "xmark"
         case .stopping: "hourglass"
+        case .retryStop: "stop.circle"
         }
     }
 }

@@ -597,6 +597,64 @@ final class HopConnectionManagerTests: XCTestCase {
         XCTAssertFalse(session.isRunning)
     }
 
+    func testFailedStopOfPooledHopCanOnlyBeRetriedByItsRemainingOwner() throws {
+        for outputBeforeExit in [true, false] {
+            let launcher = FakeHopSSHProcessLauncher()
+            let first = psiGeneralProfile(authMode: .none)
+            var last = first
+            last.id = UUID()
+            let manager = HopConnectionManager(
+                processLauncher: launcher, healthCheck: { _ in true },
+                reconnectDelay: { _ in 0.01 }, processExitObservationDelay: 0.01,
+                stopForceKillDelay: 0.01, stopVerificationDelay: 0.01, startsHealthTimer: false
+            )
+            manager.start(profile: first)
+            manager.start(profile: last)
+            waitUntil("both profiles attached") { manager.status(for: last.id)?.pid != nil }
+            let session = try XCTUnwrap(launcher.sessions.first)
+            session.exitsOnTerminate = false
+            session.exitsOnForceKill = false
+
+            manager.stop(profileID: first.id)
+            XCTAssertEqual(manager.status(for: first.id)?.health, .stopped)
+            XCTAssertEqual(session.terminateCallCount, 0)
+            manager.stop(profileID: last.id)
+            waitUntil("last owner's stop failed") { manager.status(for: last.id)?.stopFailure == .processStillRunning }
+            manager.stop(profileID: first.id, retryingPID: session.processIdentifier)
+            XCTAssertEqual(manager.status(for: first.id)?.health, .stopped)
+            XCTAssertEqual(session.forceKillCallCount, 1)
+
+            manager.stop(profileID: last.id, retryingPID: session.processIdentifier)
+            XCTAssertEqual(manager.status(for: last.id)?.health, .stopping)
+            XCTAssertEqual(session.forceKillCallCount, 2)
+            if outputBeforeExit { session.emit("Connection closed\r\n") }
+            session.exit(status: SIGKILL)
+            if !outputBeforeExit { session.emit("Connection closed\r\n") }
+            waitUntil("confirmed hop exit") { manager.status(for: last.id)?.health == .stopped }
+            XCTAssertNil(manager.status(for: last.id)?.stopFailure)
+            assertNoReconnectAttempt(launcher, expectedCount: 1, timeout: 0.05)
+        }
+    }
+
+    func testCancelDuringHopRestartClearsThePendingLaunch() throws {
+        let launcher = FakeHopSSHProcessLauncher()
+        let profile = psiGeneralProfile(authMode: .none)
+        let manager = HopConnectionManager(
+            processLauncher: launcher, healthCheck: { _ in true }, processExitObservationDelay: 0,
+            stopForceKillDelay: 1, startsHealthTimer: false
+        )
+        manager.start(profile: profile)
+        waitUntil("hop started") { manager.status(for: profile.id)?.pid != nil }
+        let session = try XCTUnwrap(launcher.sessions.first)
+        session.exitsOnTerminate = false
+        manager.reconnect(profile: profile)
+        manager.stop(profileID: profile.id)
+        waitUntil("cancel starts stopping the hop") { manager.status(for: profile.id)?.health == .stopping }
+        session.exit(status: SIGTERM)
+        waitUntil("hop stop completes") { manager.status(for: profile.id)?.health == .stopped }
+        assertNoReconnectAttempt(launcher, expectedCount: 1, timeout: 1.1)
+    }
+
     func testExistingSessionMessageStopsReconnectAndMarksFailure() throws {
         let launcher = FakeHopSSHProcessLauncher()
         let profile = psiGeneralProfile(authMode: .none, autoReconnect: true)

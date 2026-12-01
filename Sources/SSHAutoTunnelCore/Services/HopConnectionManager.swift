@@ -146,8 +146,9 @@ public final class HopConnectionManager {
         }
     }
 
-    public func stop(profileID: UUID) {
+    public func stop(profileID: UUID, retryingPID: Int32? = nil) {
         queue.async {
+            if let retryingPID, self.statuses[profileID]?.retryStopPID != retryingPID { return }
             self.reconnectTokens[profileID] = nil
             self.reconnectAttempts[profileID] = nil
             self.removePendingReconnectLocked(containing: profileID)
@@ -613,9 +614,33 @@ public final class HopConnectionManager {
     }
 
     private func stopLocked(profileID: UUID, updateStatus: Bool, reason: ManagedHopConnection.StopReason) {
+        if updateStatus, let pid = statuses[profileID]?.retryStopPID {
+            guard let managed = terminatingProcesses[pid],
+                  managed.profiles[profileID] != nil, managed.stopUpdatesStatus else { return }
+            updateManagedStatusLocked(managed, .stopping, "Retrying force termination", pid: pid)
+            forceKillIfStillStoppingLocked(managed)
+            return
+        }
         guard let managed = processes[profileID] else {
             if updateStatus {
-                if let stopping = terminatingProcesses.values.first(where: { $0.profile.id == profileID }) {
+                if let stopping = terminatingProcesses.values.first(where: { $0.profiles[profileID] != nil }) {
+                    if var pending = stopping.pendingStart {
+                        pending.profiles.removeAll { $0.id == profileID }
+                        if let remaining = pending.profiles.first {
+                            if pending.profile.id == profileID { pending.profile = remaining }
+                            stopping.pendingStart = pending
+                            stopping.profiles[profileID] = nil
+                            updateStatusLocked(profileID, jumpHost: stopping.controlMaster.jumpHost, .stopped, "Stopped using shared hop", pid: nil)
+                            return
+                        }
+                        stopping.pendingStart = nil
+                    }
+                    if !stopping.stopUpdatesStatus {
+                        queue.asyncAfter(deadline: .now() + stopForceKillDelay) { [weak self] in
+                            self?.forceKillIfStillStoppingLocked(stopping)
+                        }
+                    }
+                    stopping.stopUpdatesStatus = true
                     updateStatusLocked(
                         profileID,
                         jumpHost: stopping.controlMaster.jumpHost,
@@ -705,12 +730,12 @@ public final class HopConnectionManager {
             return
         }
         if managed.stopUpdatesStatus {
-            updateStatusLocked(
-                managed.profile.id,
-                jumpHost: managed.controlMaster.jumpHost,
+            updateManagedStatusLocked(
+                managed,
                 .failed,
                 "Could not stop SSH hop process after SIGKILL",
-                pid: managed.session.processIdentifier
+                pid: managed.session.processIdentifier,
+                stopFailure: .processStillRunning
             )
         }
     }
@@ -1035,7 +1060,8 @@ public final class HopConnectionManager {
         _ health: TunnelHealth,
         _ message: String,
         pid: Int32?,
-        issue: HopConnectionIssue? = nil
+        issue: HopConnectionIssue? = nil,
+        stopFailure: SSHStopFailure? = nil
     ) {
         for profileID in managed.profiles.keys {
             updateStatusLocked(
@@ -1045,7 +1071,8 @@ public final class HopConnectionManager {
                 message,
                 pid: pid,
                 ownership: managed.ownership,
-                issue: issue
+                issue: issue,
+                stopFailure: stopFailure
             )
         }
     }
@@ -1057,7 +1084,8 @@ public final class HopConnectionManager {
         _ message: String,
         pid: Int32?,
         ownership: HopMasterOwnership? = nil,
-        issue: HopConnectionIssue? = nil
+        issue: HopConnectionIssue? = nil,
+        stopFailure: SSHStopFailure? = nil
     ) {
         let previous = statuses[profileID]
         let status = HopRuntimeStatus(
@@ -1067,7 +1095,8 @@ public final class HopConnectionManager {
             message: message,
             pid: pid,
             ownership: ownership,
-            issue: issue
+            issue: issue,
+            stopFailure: stopFailure
         )
         statuses[profileID] = status
         if previous?.jumpHost != jumpHost || previous?.health != health || previous?.message != message

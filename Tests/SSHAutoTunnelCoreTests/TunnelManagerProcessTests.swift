@@ -167,6 +167,63 @@ final class TunnelManagerProcessTests: XCTestCase {
         XCTAssertEqual(registry.removals.map(\.pid), [session.processIdentifier])
     }
 
+    func testRetryAfterFailedStopTargetsOnlyTheTrackedTunnel() throws {
+        for outputBeforeExit in [true, false] {
+            let launcher = FakeSSHProcessLauncher()
+            let registry = FakeTunnelProcessRegistry()
+            let profile = testProfile(autoReconnect: true)
+            let manager = TunnelManager(
+                processLauncher: launcher, tunnelProcessRegistry: registry,
+                reconnectDelay: { _ in 0.01 }, processExitOutputSettleDelay: 0.01,
+                stopForceKillDelay: 0.01, stopVerificationDelay: 0.01, startsHealthTimer: false
+            )
+            manager.start(profile: profile)
+            waitUntil("SSH started") { manager.status(for: profile.id).pid != nil }
+            let session = try XCTUnwrap(launcher.sessions.first)
+            session.exitsOnTerminate = false
+            session.exitsOnForceKill = false
+
+            manager.stop(profileID: profile.id)
+            waitUntil("initial force kill failed") { manager.status(for: profile.id).stopFailure == .processStillRunning }
+            manager.stop(profileID: profile.id, retryingPID: session.processIdentifier + 1)
+            XCTAssertEqual(manager.status(for: profile.id).health, .failed)
+            XCTAssertEqual(session.forceKillCallCount, 1)
+            XCTAssertTrue(registry.removals.isEmpty)
+
+            manager.stop(profileID: profile.id, retryingPID: session.processIdentifier)
+            XCTAssertEqual(manager.status(for: profile.id).health, .stopping)
+            XCTAssertEqual(session.forceKillCallCount, 2)
+            if outputBeforeExit { session.emit("Connection closed\r\n") }
+            session.exit(status: SIGKILL)
+            if !outputBeforeExit { session.emit("Connection closed\r\n") }
+            waitUntil("confirmed process exit") { manager.status(for: profile.id).health == .stopped }
+            XCTAssertNil(manager.status(for: profile.id).stopFailure)
+            XCTAssertEqual(registry.removals.map(\.pid), [session.processIdentifier])
+            Thread.sleep(forTimeInterval: 0.05)
+            XCTAssertEqual(launcher.sessions.count, 1)
+        }
+    }
+
+    func testCancelReconnectCompletesAnAlreadyPendingTunnelStop() throws {
+        let launcher = FakeSSHProcessLauncher()
+        let profile = testProfile(autoReconnect: true)
+        let manager = TunnelManager(
+            processLauncher: launcher, processExitOutputSettleDelay: 0,
+            stopForceKillDelay: 0.02, startsHealthTimer: false
+        )
+        manager.start(profile: profile)
+        waitUntil("SSH started") { manager.status(for: profile.id).pid != nil }
+        let session = try XCTUnwrap(launcher.sessions.first)
+        session.exitsOnTerminate = false
+        manager.reconnect(profile: profile)
+        XCTAssertEqual(manager.status(for: profile.id).health, .reconnecting)
+        manager.stop(profileID: profile.id)
+        session.exit(status: SIGTERM)
+        waitUntil("cancellation completes") { manager.status(for: profile.id).health == .stopped }
+        Thread.sleep(forTimeInterval: 1.1) // Manual reconnect is scheduled after one second.
+        XCTAssertEqual(launcher.sessions.count, 1)
+    }
+
     func testStopAllWaitingForceKillsStubbornTunnelBeforeReturning() throws {
         let launcher = FakeSSHProcessLauncher()
         let profile = testProfile(autoReconnect: true)
