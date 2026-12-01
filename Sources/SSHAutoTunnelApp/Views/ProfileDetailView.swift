@@ -29,6 +29,11 @@ struct ProfileDetailPage: View {
                 .padding(.top, 22)
                 .padding(.bottom, 12)
 
+            InteractiveSSHControls(profile: profile)
+                .id(profile.id)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 12)
+
             Picker("Profile Section", selection: $selectedSection) {
                 ForEach(ProfileDetailSection.allCases) { section in
                     Label(section.title, systemImage: section.systemImage).tag(section)
@@ -103,12 +108,6 @@ struct ProfileDetailPage: View {
                 HStack(spacing: 6) {
                     ProfileConnectionButton(profile: profile, kind: .hop)
                     Button {
-                        appState.connectInteractiveSSH(profile)
-                    } label: {
-                        Label(usesDirectAccess ? "Interactive SSH (Direct)" : "Interactive SSH", systemImage: "terminal")
-                    }
-                    .disabled(!appState.networkPathIsStable)
-                    Button {
                         appState.selectDiagnosticsProfile(profile.id)
                         openWindow(id: "diagnostics")
                         AppActivation.activate()
@@ -134,9 +133,6 @@ struct ProfileDetailPage: View {
 
     private var endpointSummary: String {
         var parts = ["\(profile.sshDestination):\(profile.sshPort)"]
-        if let interactiveHost = profile.interactiveHost?.trimmedNonEmpty {
-            parts.append("interactive \(interactiveHost)")
-        }
         parts.append("SOCKS 127.0.0.1:\(tunnel.effectiveLocalSocksPort ?? profile.localSocksPort)")
         if let jumpHost = profile.jumpHost?.trimmedNonEmpty {
             parts.append("via \(jumpHost)")
@@ -249,8 +245,8 @@ struct ProfileEditorView: View {
     private func generalSection(_ profile: TunnelProfile) -> some View {
         Section("Connection") {
             TextField("Name", text: binding(\.name, fallback: profile.name))
-            TextField("Host", text: binding(\.host, fallback: profile.host))
-            TextField("Interactive host", text: optionalBinding(\.interactiveHost, fallback: profile.interactiveHost ?? ""), prompt: Text("Use Host"))
+            TextField("Tunnel host", text: binding(\.host, fallback: profile.host))
+            TextField("Default interactive host", text: optionalBinding(\.interactiveHost, fallback: profile.interactiveHost ?? ""), prompt: Text("Use tunnel host"))
             TextField("User", text: optionalBinding(\.user, fallback: profile.user ?? ""))
             TextField("SSH port", value: binding(\.sshPort, fallback: profile.sshPort), format: .number)
             TextField("Jump host", text: optionalBinding(\.jumpHost, fallback: profile.jumpHost ?? ""))

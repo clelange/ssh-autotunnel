@@ -162,6 +162,24 @@ final class InteractiveSSHSessionRunnerTests: XCTestCase {
         XCTAssertTrue(launcher.commands.isEmpty)
     }
 
+    func testDirectNetworkLaunchBypassesConfiguredHopForProfileDefault() throws {
+        let launcher = FakeInteractiveSSHProcessLauncher()
+        let runner = InteractiveSSHSessionRunner(processLauncher: launcher)
+        var profile = psiGeneralProfile()
+        profile.authMode = .none
+        let finished = expectation(description: "direct session finished")
+        DispatchQueue.global().async { [profile] in
+            defer { finished.fulfill() }
+            let status = try? runner.run(profile: profile, input: .nullDevice, output: .nullDevice, errorOutput: .nullDevice,
+                                         bridgeInput: false, configureTerminal: false, route: .direct)
+            XCTAssertEqual(status, 0)
+        }
+        let session = try waitForSession(launcher)
+        XCTAssertTrue(launcher.command?.arguments.contains("ProxyJump=none") == true)
+        session.finish(status: 0)
+        wait(for: [finished], timeout: 2)
+    }
+
     func testRunnerKeepsPersistentJumpHostSessionOpen() throws {
         let launcher = FakeInteractiveSSHProcessLauncher()
         let outputPipe = Pipe()

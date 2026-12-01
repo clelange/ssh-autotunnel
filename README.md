@@ -9,6 +9,7 @@ The app is designed for SSH servers that require interactive 2FA, including CERN
 ## Features
 
 - Main window controls for connecting profile hops, tunnels, and interactive SSH sessions, plus a menu-bar quick menu.
+- Choose a host beside **Interactive SSH**. Search aliases from your SSH config and its includes, or enter a hostname. The app remembers your choice per profile. Alternate hosts use their OpenSSH account and port through the profile’s configured hop, or connect directly on a Direct Network. Choose **Profile default** to return to the usual interactive login.
 - Built-in connection templates for CERN LxPlus, PSI CMS Tier-3, and PSI General credentials with optional tunnel target creation.
 - Native Keychain-backed password and TOTP support.
 - Configurable SSH host-key policy per profile, defaulting to accepting new keys while rejecting changed keys.

@@ -13,6 +13,10 @@ public struct JumpHostControlMaster: Equatable, Sendable {
     public var command: SSHCommand
     public var finalProfile: TunnelProfile
 
+    public var proxyCommand: String {
+        JumpHostControlMasterFactory.proxyCommand(through: endpoint, controlPath: controlPath)
+    }
+
     public init(
         profileID: UUID,
         jumpHost: String,
@@ -122,7 +126,12 @@ public enum JumpHostControlMasterFactory {
     private static func profile(_ profile: TunnelProfile, through endpoint: HopEndpointKey, controlPath: String) -> TunnelProfile {
         var finalProfile = profile
         finalProfile.jumpHost = nil
-        let proxyCommand = [
+        finalProfile.extraSSHOptions += ["-o", "ProxyCommand=\(proxyCommand(through: endpoint, controlPath: controlPath))"]
+        return finalProfile
+    }
+
+    fileprivate static func proxyCommand(through endpoint: HopEndpointKey, controlPath: String) -> String {
+        [
             "/usr/bin/ssh",
             "-F", "none",
             "-o", "HostName=hop-not-connected.start-ssh-autotunnel.invalid",
@@ -138,8 +147,6 @@ public enum JumpHostControlMasterFactory {
             "-W", "%h:%p",
             SSHCommand.shellQuoted(endpoint.adapterHost)
         ].joined(separator: " ")
-        finalProfile.extraSSHOptions += ["-o", "ProxyCommand=\(proxyCommand)"]
-        return finalProfile
     }
 
     private static func usesKeyboardInteractiveAuth(_ authMode: TunnelAuthMode) -> Bool {
