@@ -129,6 +129,14 @@ public final class TunnelManager {
         queue.sync { statuses }
     }
 
+    public func connectionsToStopOnQuit() -> [QuitConnectionWarning] {
+        queue.sync {
+            allManagedTunnelsLocked().filter { $0.session.isRunning }.map {
+                QuitConnectionWarning(profileName: $0.profile.name, pid: $0.session.processIdentifier)
+            }
+        }
+    }
+
     public func updateNetworkPathState(_ state: SSHNetworkPathState) {
         queue.async {
             self.networkPathState = state
