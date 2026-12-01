@@ -49,7 +49,11 @@ public final class SSHConnectionAttemptLedger: @unchecked Sendable {
     private let limit: Int
     private let window: TimeInterval
     private let lock = NSLock()
-    private var entries: [SSHConnectionEndpoint: [Entry]] = [:]
+    private enum Destination: Hashable {
+        case endpoint(SSHConnectionEndpoint)
+        case openSSHHost(InteractiveSSHHost)
+    }
+    private var entries: [Destination: [Entry]] = [:]
 
     public init(
         limit: Int = TunnelLifecyclePolicy.endpointAttemptLimit,
@@ -63,25 +67,34 @@ public final class SSHConnectionAttemptLedger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         pruneLocked(at: date)
-        guard entries[endpoint, default: []].count < limit else { return nil }
+        guard countLocked(for: endpoint) < limit else { return nil }
         let reservation = Reservation(id: UUID(), endpoint: endpoint)
-        entries[endpoint, default: []].append(Entry(id: reservation.id, date: date))
+        entries[.endpoint(endpoint), default: []].append(Entry(id: reservation.id, date: date))
         return reservation
     }
 
     public func recordUserInitiatedAttempt(to endpoint: SSHConnectionEndpoint, at date: Date = Date()) {
+        recordAttempt(to: .endpoint(endpoint), at: date)
+    }
+
+    /// The SSH config resolves this alias's port at launch. Count it for matching hostnames on any port.
+    public func recordUserInitiatedAttempt(to host: InteractiveSSHHost, at date: Date = Date()) {
+        recordAttempt(to: .openSSHHost(host), at: date)
+    }
+
+    private func recordAttempt(to destination: Destination, at date: Date) {
         lock.lock()
         defer { lock.unlock() }
         pruneLocked(at: date)
-        entries[endpoint, default: []].append(Entry(id: UUID(), date: date))
+        entries[destination, default: []].append(Entry(id: UUID(), date: date))
     }
 
     public func cancel(_ reservation: Reservation) {
         lock.lock()
         defer { lock.unlock() }
-        entries[reservation.endpoint]?.removeAll { $0.id == reservation.id }
-        if entries[reservation.endpoint]?.isEmpty == true {
-            entries[reservation.endpoint] = nil
+        entries[.endpoint(reservation.endpoint)]?.removeAll { $0.id == reservation.id }
+        if entries[.endpoint(reservation.endpoint)]?.isEmpty == true {
+            entries[.endpoint(reservation.endpoint)] = nil
         }
     }
 
@@ -89,7 +102,13 @@ public final class SSHConnectionAttemptLedger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         pruneLocked(at: date)
-        return entries[endpoint]?.count ?? 0
+        return countLocked(for: endpoint)
+    }
+
+    private func countLocked(for endpoint: SSHConnectionEndpoint) -> Int {
+        let exact = entries[.endpoint(endpoint)]?.count ?? 0
+        guard let host = InteractiveSSHHost(rawValue: endpoint.host) else { return exact }
+        return exact + (entries[.openSSHHost(host)]?.count ?? 0)
     }
 
     private func pruneLocked(at date: Date) {

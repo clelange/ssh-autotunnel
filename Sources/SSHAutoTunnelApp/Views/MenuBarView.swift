@@ -74,7 +74,7 @@ struct MenuBarView: View {
                         Button {
                             appState.connectInteractiveSSH(profile)
                         } label: {
-                            Label(profile.name.menuTruncated, systemImage: "terminal")
+                            Label("\(profile.name.menuTruncated) → \(appState.interactiveHostLabel(for: profile))", systemImage: "terminal")
                         }
                     }
                 } label: {

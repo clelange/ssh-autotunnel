@@ -39,6 +39,19 @@ final class AppState: ObservableObject {
     @Published private(set) var commandLineToolInstallationMessage = ""
     @Published private(set) var sshNetworkPathState: SSHNetworkPathState = .unknown
 
+    private static let interactiveHostChoicesKey = "interactiveSSHHostChoices"
+    @Published var interactiveHostChoices: [UUID: InteractiveSSHHostChoices] = {
+        guard let data = UserDefaults.standard.data(forKey: AppState.interactiveHostChoicesKey),
+              let choices = try? JSONDecoder().decode([UUID: InteractiveSSHHostChoices].self, from: data) else { return [:] }
+        return choices
+    }() {
+        didSet {
+            if let data = try? JSONEncoder().encode(interactiveHostChoices) {
+                UserDefaults.standard.set(data, forKey: Self.interactiveHostChoicesKey)
+            }
+        }
+    }
+
     private let configurationStore: ConfigurationStore
     private let sshConnectionAttemptLedger = SSHConnectionAttemptLedger()
     private lazy var tunnelManager = TunnelManager(
@@ -419,33 +432,57 @@ final class AppState: ObservableObject {
         return true
     }
 
+    func defaultInteractiveHost(for profile: TunnelProfile) -> String {
+        InteractiveSSHProfileResolver.resolve(profile: profile, in: configuration).resolvedInteractiveHost
+    }
+
+    func interactiveHostLabel(for profile: TunnelProfile) -> String {
+        interactiveHostChoices[profile.id]?.selected?.rawValue ?? defaultInteractiveHost(for: profile)
+    }
+
     func connectInteractiveSSH(_ profile: TunnelProfile) {
         guard networkPathIsStable else {
             lastProxyMessage = "\(profile.name): No network connection; no SSH attempt was made."
             return
         }
-        do {
-            let interactiveProfile = InteractiveSSHProfileResolver.resolve(profile: profile, in: configuration)
-            if isDirectAccessActive(for: profile.id) {
-                let command = try interactiveSSHHelperCommand(for: profile, helperCommand: "interactive-ssh-direct")
-                try terminalLauncher.launch(command: command, preference: configuration.interactiveTerminal)
-                recordInteractiveSSHAttempt(for: interactiveProfile)
-                lastProxyMessage = "\(profile.name): Opened direct interactive SSH in \(configuration.interactiveTerminal.app.displayName)"
-                return
-            }
-            if InteractiveSSHJumpHostPolicy.requiresPersistentJumpHostSession(interactiveProfile) {
-                lastProxyMessage = "\(profile.name): Preparing hop for interactive SSH"
-                Task {
-                    await connectInteractiveSSHThroughHop(profile: profile, interactiveProfile: interactiveProfile)
+        let interactiveProfile = InteractiveSSHProfileResolver.resolve(profile: profile, in: configuration)
+        let alternate = interactiveHostChoices[profile.id]?.selected
+        let host = alternate?.rawValue ?? interactiveProfile.resolvedInteractiveHost
+        Task {
+            do {
+                let route: InteractiveSSHLaunchRoute
+                if isDirectAccessActive(for: profile.id) {
+                    route = .direct
+                } else if hasJumpHost(interactiveProfile) {
+                    lastProxyMessage = "\(profile.name): Preparing hop for \(host)"
+                    let hop = try await ensureHopReady(for: interactiveProfile, resetLog: true, options: .standard)
+                    route = .verifiedHop(hop)
+                } else {
+                    route = .configured
                 }
-            } else {
-                let command = try interactiveSSHHelperCommand(for: profile)
-                try terminalLauncher.launch(command: command, preference: configuration.interactiveTerminal)
-                recordInteractiveSSHAttempt(for: interactiveProfile)
-                lastProxyMessage = "\(profile.name): Opened interactive SSH in \(configuration.interactiveTerminal.app.displayName)"
+                let command = try route.command(for: interactiveProfile, alternateHost: alternate, helperPath: interactiveSSHHelperPath)
+                let marker: URL?
+                if case .verifiedHop = route {
+                    marker = try createHopInteractiveSessionMarker(profile: profile, interactiveProfile: interactiveProfile)
+                } else {
+                    marker = nil
+                }
+                do {
+                    try terminalLauncher.launch(command: command, preference: configuration.interactiveTerminal, activeSessionMarkerURL: marker)
+                } catch {
+                    if let marker { interactiveSessionRegistry.removeMarker(at: marker) }
+                    throw error
+                }
+                if let alternate {
+                    sshConnectionAttemptLedger.recordUserInitiatedAttempt(to: alternate)
+                } else {
+                    let endpoint = SSHConnectionEndpoint(host: host, port: interactiveProfile.sshPort)
+                    sshConnectionAttemptLedger.recordUserInitiatedAttempt(to: endpoint)
+                }
+                lastProxyMessage = "\(profile.name): Opened interactive SSH to \(host) in \(configuration.interactiveTerminal.app.displayName)"
+            } catch {
+                lastProxyMessage = "\(profile.name): Could not open interactive SSH to \(host): \(error.localizedDescription)"
             }
-        } catch {
-            lastProxyMessage = "\(profile.name): Could not open interactive SSH: \(error.localizedDescription)"
         }
     }
 
@@ -578,41 +615,20 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func connectInteractiveSSHThroughHop(profile: TunnelProfile, interactiveProfile: TunnelProfile) async {
-        do {
-            _ = try await ensureHopReady(for: interactiveProfile, resetLog: true, options: .standard)
-            let command = try interactiveSSHHelperCommand(for: profile, helperCommand: "interactive-ssh-final-ready")
-            let markerURL = try createHopInteractiveSessionMarker(profile: profile, interactiveProfile: interactiveProfile)
-            do {
-                try terminalLauncher.launch(
-                    command: command,
-                    preference: configuration.interactiveTerminal,
-                    activeSessionMarkerURL: markerURL
-                )
-                recordInteractiveSSHAttempt(for: interactiveProfile)
-            } catch {
-                interactiveSessionRegistry.removeMarker(at: markerURL)
-                throw error
-            }
-            lastProxyMessage = "\(profile.name): Opened interactive SSH through hop in \(configuration.interactiveTerminal.app.displayName)"
-        } catch {
-            lastProxyMessage = "\(profile.name): Could not open interactive SSH through hop: \(error.localizedDescription)"
-        }
-    }
-
     private func ensureHopReady(
         for profile: TunnelProfile,
         resetLog: Bool,
         options: SSHLaunchOptions,
         timeoutSeconds: TimeInterval = 120
     ) async throws -> JumpHostControlMaster {
-        guard hasJumpHost(profile) else {
-            throw NSError(domain: "AppState", code: 30, userInfo: [NSLocalizedDescriptionKey: "Jump host is not configured"])
+        let endpoint = try HopEndpointKey(profile: profile)
+        let signature = HopSessionSignature(profile: profile, endpoint: endpoint)
+        func readyMaster() -> JumpHostControlMaster? {
+            guard let master = hopManager.controlMaster(for: profile.id),
+                  master.endpoint == endpoint, master.signature == signature else { return nil }
+            return master
         }
-        let jumpHost = normalizedJumpHost(for: profile)
-        if let controlMaster = hopManager.controlMaster(for: profile.id), controlMaster.jumpHost == jumpHost {
-            return controlMaster
-        }
+        if let master = readyMaster() { return master }
 
         let currentHealth = hopStatus(for: profile)?.health
         if options.verbose, currentHealth != .healthy {
@@ -623,9 +639,7 @@ final class AppState: ObservableObject {
 
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {
-            if let controlMaster = hopManager.controlMaster(for: profile.id) {
-                return controlMaster
-            }
+            if let master = readyMaster() { return master }
             if let status = hopStatus(for: profile), status.health == .failed || status.health == .unhealthy {
                 throw NSError(domain: "AppState", code: 31, userInfo: [NSLocalizedDescriptionKey: status.message])
             }
@@ -718,21 +732,6 @@ final class AppState: ObservableObject {
         if !tunnelsStopped || !hopsStopped {
             lastProxyMessage = "Some SSH processes did not confirm exit before app termination"
         }
-    }
-
-    private func interactiveSSHHelperCommand(for profile: TunnelProfile) throws -> SSHCommand {
-        try interactiveSSHHelperCommand(for: profile, helperCommand: "interactive-ssh")
-    }
-
-    private func recordInteractiveSSHAttempt(for profile: TunnelProfile) {
-        sshConnectionAttemptLedger.recordUserInitiatedAttempt(
-            to: SSHConnectionEndpoint(host: profile.resolvedInteractiveHost, port: profile.sshPort)
-        )
-    }
-
-    private func interactiveSSHHelperCommand(for profile: TunnelProfile, helperCommand: String) throws -> SSHCommand {
-        let helperPath = try interactiveSSHHelperPath()
-        return SSHCommand(executable: helperPath, arguments: [helperCommand, profile.name])
     }
 
     private func interactiveSSHHelperPath() throws -> String {
@@ -1275,6 +1274,7 @@ final class AppState: ObservableObject {
             updated = try ProfileConfigurationEditor.delete(profileID: id, in: updated)
         }
         configuration = updated
+        interactiveHostChoices = interactiveHostChoices.filter { !idSet.contains($0.key) }
         statuses = statuses.filter { !idSet.contains($0.key) }
         hopStatuses = hopStatuses.filter { !idSet.contains($0.key) }
         saveConfiguration()

@@ -82,7 +82,7 @@ public final class InteractiveSSHSessionRunner {
         writeStatus("Preparing interactive SSH for \(profile.name)", to: output)
         try runKerberosSwitchIfNeeded(profile: profile)
 
-        if InteractiveSSHJumpHostPolicy.requiresPersistentJumpHostSession(profile) {
+        if route != .direct, InteractiveSSHJumpHostPolicy.requiresPersistentJumpHostSession(profile) {
             writeStatus(
                 "This profile requires separate jump host and final SSH sessions. Use interactive-ssh-jump and interactive-ssh-final.",
                 to: errorOutput

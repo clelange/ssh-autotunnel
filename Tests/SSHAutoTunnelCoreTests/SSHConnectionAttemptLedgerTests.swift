@@ -15,6 +15,17 @@ final class SSHConnectionAttemptLedgerTests: XCTestCase {
         XCTAssertNotNil(ledger.reserveAutomaticAttempt(to: endpoint, at: start.addingTimeInterval(601)))
     }
 
+    func testOpenSSHResolvedPortCountsForMatchingHostOnlyAndExpires() throws {
+        let ledger = SSHConnectionAttemptLedger(limit: 1, window: 600)
+        let host = try XCTUnwrap(InteractiveSSHHost(rawValue: "workstation"))
+        let start = Date(timeIntervalSince1970: 1_000)
+        ledger.recordUserInitiatedAttempt(to: host, at: start)
+        let endpoint = SSHConnectionEndpoint(host: "WORKSTATION", port: 2222)
+        XCTAssertNil(ledger.reserveAutomaticAttempt(to: endpoint, at: start))
+        XCTAssertNotNil(ledger.reserveAutomaticAttempt(to: .init(host: "tunnel.test", port: 2222), at: start))
+        XCTAssertNotNil(ledger.reserveAutomaticAttempt(to: endpoint, at: start.addingTimeInterval(601)))
+    }
+
     func testCancelledReservationDoesNotConsumeBudget() throws {
         let ledger = SSHConnectionAttemptLedger(limit: 1, window: 600)
         let endpoint = SSHConnectionEndpoint(host: "ssh.example.org", port: 22)

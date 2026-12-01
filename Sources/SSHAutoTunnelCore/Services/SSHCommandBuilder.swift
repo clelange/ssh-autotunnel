@@ -85,24 +85,10 @@ public enum SSHCommandBuilder {
     ) -> SSHCommand {
         var profile = profile
         profile.host = profile.resolvedInteractiveHost
-        var arguments = [
-            "-p", "\(profile.sshPort)",
-            "-o", "ConnectionAttempts=1",
-            "-o", "ConnectTimeout=20"
-        ]
-        appendControlMasterSuppression(to: &arguments)
-        appendForwardingSuppression(to: &arguments)
+        var arguments = ["-p", "\(profile.sshPort)"] + interactiveOptions(hostKeyPolicy: profile.hostKeyPolicy, route: route)
         if route == .direct {
-            arguments += [
-                "-o", "ProxyJump=none",
-                "-o", "ProxyCommand=none"
-            ]
             profile.jumpHost = nil
             profile.curatedSSHOptions.proxyCommand = nil
-        }
-
-        if let strictHostKeyCheckingValue = profile.hostKeyPolicy.strictHostKeyCheckingValue {
-            arguments += ["-o", "StrictHostKeyChecking=\(strictHostKeyCheckingValue)"]
         }
 
         if usesKeyboardInteractiveAuth(profile.authMode) {
@@ -130,6 +116,19 @@ public enum SSHCommandBuilder {
         arguments += profile.extraSSHOptions
         arguments.append(profile.sshDestination)
         return SSHCommand(arguments: arguments)
+    }
+
+    static func interactiveOptions(hostKeyPolicy: SSHHostKeyPolicy, route: SSHInteractiveRoute) -> [String] {
+        var arguments = ["-o", "ConnectionAttempts=1", "-o", "ConnectTimeout=20"]
+        appendControlMasterSuppression(to: &arguments)
+        appendForwardingSuppression(to: &arguments)
+        if route == .direct {
+            arguments += ["-o", "ProxyJump=none", "-o", "ProxyCommand=none"]
+        }
+        if let value = hostKeyPolicy.strictHostKeyCheckingValue {
+            arguments += ["-o", "StrictHostKeyChecking=\(value)"]
+        }
+        return arguments
     }
 
     private static func appendCuratedOptions(_ profile: TunnelProfile, to arguments: inout [String]) {

@@ -385,7 +385,7 @@ private struct DashboardSidebar: View {
                         Button {
                             appState.connectInteractiveSSH(profile)
                         } label: {
-                            Label("Interactive SSH", systemImage: "terminal")
+                            Label("Interactive SSH to \(appState.interactiveHostLabel(for: profile))", systemImage: "terminal")
                         }
                         .disabled(!appState.networkPathIsStable)
                         Divider()

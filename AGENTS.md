@@ -136,6 +136,12 @@
 
 ## Validation Status
 
+### Interactive SSH host picker (2026-12-01)
+
+The profile dashboard offers a searchable host picker beside Interactive SSH. It discovers literal aliases from the recursive OpenSSH configuration, groups them by source file, and lists files associated with the profile first. Selection and saved hosts persist per profile in local app preferences. The dashboard, sidebar, and menu bar launch the displayed destination. Alternate destinations use OpenSSH authentication, users, and ports, with the verified profile hop or Direct Network route as applicable.
+
+The focused suites passed 38 tests and the full suite passed all 475. OpenSSH `-G` checks used a temporary config to verify account, port, hop, direct routing, and forwarding suppression. An isolated app verified alias selection, manual entry and removal, independent profiles, persistence after relaunch, and restoring the profile default. A test terminal captured the selected launch command. Live PSI authentication was outside this check.
+
 ### Profile connection controls (2026-12-01)
 
 The profile dashboard, sidebar menu, and menu-bar controls share one state-dependent tunnel or hop action. Connect All uses the same eligibility as individual profiles. Disconnect All includes pending connections and standalone hops. The isolated UI check exercised Connect, Cancel while connecting, Disconnect and Reconnect after a successful SOCKS5 handshake, and Connect again after disconnecting. The focused suites and all 462 XCTest cases passed.
