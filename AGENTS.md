@@ -136,6 +136,10 @@
 
 ## Validation Status
 
+### Profile connection controls (2026-12-01)
+
+The profile dashboard, sidebar menu, and menu-bar controls share one state-dependent tunnel or hop action. Connect All uses the same eligibility as individual profiles. Disconnect All includes pending connections and standalone hops. The isolated UI check exercised Connect, Cancel while connecting, Disconnect and Reconnect after a successful SOCKS5 handshake, and Connect again after disconnecting. The focused suites and all 462 XCTest cases passed.
+
 Last full package verification:
 
 ```sh

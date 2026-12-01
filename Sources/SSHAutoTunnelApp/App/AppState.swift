@@ -70,7 +70,7 @@ final class AppState: ObservableObject {
     private var pendingTunnelStartTokens: [UUID: UUID] = [:]
     private var networkDeferredTunnelProfileIDs: Set<UUID> = []
     private var networkDeferredHopProfileIDs: Set<UUID> = []
-    private var networkPathIsStable = false
+    @Published private(set) var networkPathIsStable = false
     private var connectionIntent = DirectAccessConnectionIntent()
     private var loadedPACAppendSource: PACAppendSource?
     private var appendedPACContent: String?
@@ -166,8 +166,37 @@ final class AppState: ObservableObject {
         statuses[profile.id] ?? TunnelRuntimeStatus(profileID: profile.id)
     }
 
+    func tunnelActions(for profile: TunnelProfile) -> ConnectionActionAvailability {
+        let id = profile.id
+        let direct = isDirectAccessActive(for: id)
+        return ConnectionActionAvailability(
+            health: status(for: profile).health,
+            allowsLaunch: networkPathIsStable && !direct,
+            hasPendingStart: pendingTunnelStartTokens[id] != nil || networkDeferredTunnelProfileIDs.contains(id)
+                || (direct && connectionIntent.shouldResumeTunnel(id))
+        )
+    }
+
+    func hopActions(for profile: TunnelProfile) -> ConnectionActionAvailability? {
+        guard let hop = hopStatus(for: profile) else { return nil }
+        let id = profile.id
+        let direct = isDirectAccessActive(for: id)
+        return ConnectionActionAvailability(
+            health: hop.health,
+            allowsLaunch: networkPathIsStable && !direct,
+            hasPendingStart: networkDeferredHopProfileIDs.contains(id)
+                || (direct && connectionIntent.desiredStandaloneHopProfileIDs.contains(id))
+        )
+    }
+
     var canConnectAll: Bool {
         !connectAllCandidates.isEmpty
+    }
+
+    var canDisconnectAll: Bool {
+        configuration.profiles.contains { profile in
+            tunnelActions(for: profile).canDisconnect || hopActions(for: profile)?.canDisconnect == true
+        }
     }
 
     var connectAllHelp: String {
@@ -182,19 +211,26 @@ final class AppState: ObservableObject {
             return "No profiles are included in Connect All. Enable “Include in Connect All” in Profile → General → Behavior."
         }
 
+        guard networkPathIsStable else {
+            return "Waiting for a stable network connection."
+        }
         let candidateCount = connectAllCandidates.count
-        let activeCount = includedCount - candidateCount
+        let pausedCount = profiles.count { $0.includeInConnectAll && isDirectAccessActive(for: $0.id) }
+        let activeCount = includedCount - candidateCount - pausedCount
         var parts: [String] = []
-        if candidateCount == 0 {
+        if activeCount == includedCount {
             parts.append(includedCount == 1
                 ? "The included profile is already active."
                 : "All \(includedCount) included profiles are already active.")
         } else {
-            parts.append(candidateCount == 1
-                ? "Connect 1 included profile."
-                : "Connect \(candidateCount) included profiles.")
+            if candidateCount > 0 {
+                parts.append(candidateCount == 1 ? "Connect 1 included profile." : "Connect \(candidateCount) included profiles.")
+            }
             if activeCount > 0 {
                 parts.append(activeCount == 1 ? "1 is already active." : "\(activeCount) are already active.")
+            }
+            if pausedCount > 0 {
+                parts.append(pausedCount == 1 ? "1 is paused by a Direct Network." : "\(pausedCount) are paused by a Direct Network.")
             }
         }
         if excludedCount > 0 {
@@ -206,16 +242,7 @@ final class AppState: ObservableObject {
     }
 
     private var connectAllCandidates: [TunnelProfile] {
-        let healthByProfileID = Dictionary(
-            configuration.profiles.map { profile in
-                (profile.id, status(for: profile).health)
-            },
-            uniquingKeysWith: { current, _ in current }
-        )
-        return ConnectAllProfileSelectionPolicy.profilesToConnect(
-            from: configuration.profiles,
-            healthByProfileID: healthByProfileID
-        )
+        ConnectAllProfileSelectionPolicy.profilesToConnect(from: configuration.profiles, availability: tunnelActions)
     }
 
     func hopStatus(for profile: TunnelProfile) -> HopRuntimeStatus? {

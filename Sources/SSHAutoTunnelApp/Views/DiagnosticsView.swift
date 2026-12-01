@@ -43,19 +43,23 @@ struct DiagnosticsView: View {
                     Text("SSH Log")
                         .font(.headline)
                     Spacer()
-                    if let selectedProfileID {
-                        if let selectedProfile, appState.hasJumpHost(selectedProfile) {
+                    if let selectedProfile {
+                        let selectedProfileID = selectedProfile.id
+                        if let actions = appState.hopActions(for: selectedProfile) {
                             Button {
                                 appState.connectHopWithVerboseSSHLogging(profileID: selectedProfileID)
                             } label: {
                                 Label("Verbose Hop", systemImage: "point.3.connected.trianglepath.dotted")
                             }
+                            .disabled(!actions.canConnect && !actions.canReconnect)
                         }
+                        let actions = appState.tunnelActions(for: selectedProfile)
                         Button {
                             appState.connectWithVerboseSSHLogging(profileID: selectedProfileID)
                         } label: {
                             Label("Verbose Tunnel", systemImage: "terminal")
                         }
+                        .disabled(!actions.canConnect && !actions.canReconnect)
                         Button {
                             copy(appState.fullSSHLog(for: selectedProfileID))
                         } label: {

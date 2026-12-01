@@ -5,17 +5,15 @@ public enum ConnectAllProfileSelectionPolicy {
         from profiles: [TunnelProfile],
         healthByProfileID: [UUID: TunnelHealth]
     ) -> [TunnelProfile] {
-        profiles.filter { profile in
-            profile.includeInConnectAll && !isActive(healthByProfileID[profile.id] ?? .stopped)
+        profilesToConnect(from: profiles) { profile in
+            ConnectionActionAvailability(health: healthByProfileID[profile.id] ?? .stopped, allowsLaunch: true)
         }
     }
 
-    private static func isActive(_ health: TunnelHealth) -> Bool {
-        switch health {
-        case .healthy, .connecting, .stopping, .degraded, .reconnecting:
-            true
-        case .stopped, .unhealthy, .failed:
-            false
-        }
+    public static func profilesToConnect(
+        from profiles: [TunnelProfile],
+        availability: (TunnelProfile) -> ConnectionActionAvailability
+    ) -> [TunnelProfile] {
+        profiles.filter { $0.includeInConnectAll && availability($0).canConnect }
     }
 }

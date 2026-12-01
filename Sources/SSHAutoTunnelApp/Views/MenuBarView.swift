@@ -31,6 +31,7 @@ struct MenuBarView: View {
             } label: {
                 Label("Disconnect All", systemImage: "stop.fill")
             }
+            .disabled(!appState.canDisconnectAll)
 
             Divider()
 
@@ -46,7 +47,9 @@ struct MenuBarView: View {
             if !appState.configuration.profiles.isEmpty {
                 Menu {
                     Menu {
-                        profileButtons(for: appState.configuration.profiles)
+                        ForEach(appState.configuration.profiles) { profile in
+                            ProfileConnectionButton(profile: profile, showsProfileName: true)
+                        }
                     } label: {
                         Label("All Profiles", systemImage: "server.rack")
                     }
@@ -57,20 +60,8 @@ struct MenuBarView: View {
 
             if appState.configuration.profiles.contains(where: { appState.hasJumpHost($0) }) {
                 Menu {
-                    ForEach(appState.configuration.profiles.filter { appState.hasJumpHost($0) }) { profile in
-                        let hopStatus = appState.hopStatus(for: profile)
-                        Button {
-                            if hopStatus?.health.isRunning == true {
-                                appState.disconnectHop(profile)
-                            } else {
-                                appState.connectHop(profile)
-                            }
-                        } label: {
-                            Label(profile.name.menuTruncated, systemImage: (hopStatus?.health ?? .stopped).systemImage)
-                        }
-                        .help(hopStatus?.health.isRunning == true
-                            ? "\(hopStatus?.message ?? "Running"). Disconnecting can close terminal sessions sharing this master."
-                            : hopStatus?.message ?? "Stopped")
+                    ForEach(appState.configuration.profiles) { profile in
+                        ProfileConnectionButton(profile: profile, kind: .hop, showsProfileName: true)
                     }
                 } label: {
                     Label("Hop Connections", systemImage: "point.3.connected.trianglepath.dotted")
@@ -89,6 +80,7 @@ struct MenuBarView: View {
                 } label: {
                     Label("Interactive SSH", systemImage: "terminal")
                 }
+                .disabled(!appState.networkPathIsStable)
             }
 
             Divider()
@@ -159,23 +151,6 @@ struct MenuBarView: View {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q")
-        }
-    }
-
-    @ViewBuilder
-    private func profileButtons(for profiles: [TunnelProfile]) -> some View {
-        ForEach(profiles) { profile in
-            let status = appState.status(for: profile)
-            Button {
-                if status.health.isRunning {
-                    appState.disconnect(profile)
-                } else {
-                    appState.connect(profile)
-                }
-            } label: {
-                Label(profile.name.menuTruncated, systemImage: status.health.systemImage)
-            }
-            .help(status.message)
         }
     }
 

@@ -198,9 +198,9 @@ func statusColor(for health: TunnelHealth) -> Color {
 extension TunnelHealth {
     var isRunning: Bool {
         switch self {
-        case .healthy, .connecting, .stopping, .degraded, .reconnecting:
+        case .healthy, .connecting, .stopping, .degraded, .unhealthy, .reconnecting:
             true
-        case .stopped, .unhealthy, .failed:
+        case .stopped, .failed:
             false
         }
     }
@@ -226,17 +226,6 @@ extension TunnelHealth {
             "xmark.octagon.fill"
         case .stopped:
             "circle"
-        }
-    }
-}
-
-extension Optional where Wrapped == TunnelHealth {
-    var isRunning: Bool {
-        switch self {
-        case .some(let health):
-            health.isRunning
-        case .none:
-            false
         }
     }
 }

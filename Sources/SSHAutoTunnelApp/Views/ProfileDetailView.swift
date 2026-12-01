@@ -94,33 +94,20 @@ struct ProfileDetailPage: View {
 
             VStack(alignment: .trailing, spacing: 8) {
                 HStack(spacing: 6) {
-                    Button("Connect") { appState.connect(profile) }
-                        .disabled(usesDirectAccess)
-                        .help(usesDirectAccess ? directAccessStatus : "Connect the tunnel")
-                    Button("Disconnect") { appState.disconnect(profile) }
-                    Button("Reconnect") { appState.reconnect(profile) }
-                        .disabled(usesDirectAccess)
-                        .help(usesDirectAccess ? directAccessStatus : "Reconnect the tunnel")
+                    ProfileConnectionButton(profile: profile)
+                    if appState.tunnelActions(for: profile).canReconnect {
+                        Button("Reconnect") { appState.reconnect(profile) }
+                            .help("Restart the tunnel")
+                    }
                 }
                 HStack(spacing: 6) {
-                    if appState.hasJumpHost(profile) {
-                        Button(hop?.health.isRunning == true ? "Disconnect Hop" : "Connect Hop") {
-                            if hop?.health.isRunning == true {
-                                appState.disconnectHop(profile)
-                            } else {
-                                appState.connectHop(profile)
-                            }
-                        }
-                        .help(hop?.health.isRunning == true
-                            ? "Disconnect the shared hop master. Terminal sessions using its internal adapter may close."
-                            : "Connect the shared hop master")
-                        .disabled(usesDirectAccess && hop?.health.isRunning != true)
-                    }
+                    ProfileConnectionButton(profile: profile, kind: .hop)
                     Button {
                         appState.connectInteractiveSSH(profile)
                     } label: {
                         Label(usesDirectAccess ? "Interactive SSH (Direct)" : "Interactive SSH", systemImage: "terminal")
                     }
+                    .disabled(!appState.networkPathIsStable)
                     Button {
                         appState.selectDiagnosticsProfile(profile.id)
                         openWindow(id: "diagnostics")

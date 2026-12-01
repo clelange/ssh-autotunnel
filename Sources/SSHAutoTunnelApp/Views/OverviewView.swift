@@ -142,6 +142,7 @@ struct OverviewPage: View {
                 } label: {
                     Label("Disconnect All", systemImage: "stop.fill")
                 }
+                .disabled(!appState.canDisconnectAll)
                 Button {
                     openWindow(id: "diagnostics")
                     AppActivation.activate()

@@ -381,22 +381,13 @@ private struct DashboardSidebar: View {
                             .environmentObject(appState)
                     }
                     .contextMenu {
-                        Button {
-                            appState.connect(profile)
-                        } label: {
-                            Label("Connect", systemImage: "play.fill")
-                        }
-                        .disabled(appState.isDirectAccessActive(for: profile.id))
-                        Button {
-                            appState.disconnect(profile)
-                        } label: {
-                            Label("Disconnect", systemImage: "stop.fill")
-                        }
+                        ProfileConnectionButton(profile: profile)
                         Button {
                             appState.connectInteractiveSSH(profile)
                         } label: {
                             Label("Interactive SSH", systemImage: "terminal")
                         }
+                        .disabled(!appState.networkPathIsStable)
                         Divider()
                         Button {
                             onMoveProfile(profile, -1)
