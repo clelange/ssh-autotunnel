@@ -185,6 +185,7 @@ final class TunnelManagerProcessTests: XCTestCase {
 
             manager.stop(profileID: profile.id)
             waitUntil("initial force kill failed") { manager.status(for: profile.id).stopFailure == .processStillRunning }
+            XCTAssertEqual(manager.connectionsToStopOnQuit().map(\.pid), [session.processIdentifier])
             manager.stop(profileID: profile.id, retryingPID: session.processIdentifier + 1)
             XCTAssertEqual(manager.status(for: profile.id).health, .failed)
             XCTAssertEqual(session.forceKillCallCount, 1)
@@ -197,6 +198,7 @@ final class TunnelManagerProcessTests: XCTestCase {
             session.exit(status: SIGKILL)
             if !outputBeforeExit { session.emit("Connection closed\r\n") }
             waitUntil("confirmed process exit") { manager.status(for: profile.id).health == .stopped }
+            XCTAssertTrue(manager.connectionsToStopOnQuit().isEmpty)
             XCTAssertNil(manager.status(for: profile.id).stopFailure)
             XCTAssertEqual(registry.removals.map(\.pid), [session.processIdentifier])
             Thread.sleep(forTimeInterval: 0.05)
@@ -307,6 +309,7 @@ final class TunnelManagerProcessTests: XCTestCase {
         waitUntil("offline reconnect is paused") {
             manager.status(for: profile.id).message.contains("Waiting for network")
         }
+        XCTAssertTrue(manager.connectionsToStopOnQuit().isEmpty)
         Thread.sleep(forTimeInterval: 0.08)
         XCTAssertEqual(launcher.sessions.count, 1)
 

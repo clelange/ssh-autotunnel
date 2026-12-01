@@ -130,9 +130,26 @@ public final class HopConnectionManager {
     }
 
     public func controlMaster(for profileID: UUID) -> JumpHostControlMaster? {
+        readyConnection(for: profileID)?.master
+    }
+
+    public func readyConnection(for profileID: UUID) -> (master: JumpHostControlMaster, pid: Int32)? {
         queue.sync {
-            guard statuses[profileID]?.health == .healthy else { return nil }
-            return processes[profileID]?.controlMaster
+            guard statuses[profileID]?.health == .healthy,
+                  let managed = processes[profileID], managed.session.isRunning else { return nil }
+            return (managed.controlMaster, managed.session.processIdentifier)
+        }
+    }
+
+    public func connectionsToStopOnQuit() -> [QuitConnectionWarning] {
+        queue.sync {
+            allManagedHopsLocked().filter { $0.session.isRunning }.map { managed in
+                QuitConnectionWarning(
+                    profileName: managed.profiles.values.map(\.name).sorted().joined(separator: ", "),
+                    pid: managed.session.processIdentifier,
+                    hopEndpoint: managed.controlMaster.endpoint
+                )
+            }
         }
     }
 

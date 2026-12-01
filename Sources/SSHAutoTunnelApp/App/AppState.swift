@@ -450,29 +450,23 @@ final class AppState: ObservableObject {
         let host = alternate?.rawValue ?? interactiveProfile.resolvedInteractiveHost
         Task {
             do {
-                let route: InteractiveSSHLaunchRoute
+                @MainActor func sshCommand(for route: InteractiveSSHLaunchRoute) throws -> SSHCommand {
+                    try route.command(for: interactiveProfile, alternateHost: alternate) { try interactiveSSHHelperPath() }
+                }
+
+                let command: SSHCommand
                 if isDirectAccessActive(for: profile.id) {
-                    route = .direct
+                    command = try sshCommand(for: .direct)
                 } else if hasJumpHost(interactiveProfile) {
                     lastProxyMessage = "\(profile.name): Preparing hop for \(host)"
                     let hop = try await ensureHopReady(for: interactiveProfile, resetLog: true, options: .standard)
-                    route = .verifiedHop(hop)
+                    command = try interactiveSessionRegistry.tracking(
+                        sshCommand(for: .verifiedHop(hop.master)), through: hop.master.endpoint, masterPID: hop.pid
+                    )
                 } else {
-                    route = .configured
+                    command = try sshCommand(for: .configured)
                 }
-                let command = try route.command(for: interactiveProfile, alternateHost: alternate, helperPath: interactiveSSHHelperPath)
-                let marker: URL?
-                if case .verifiedHop = route {
-                    marker = try createHopInteractiveSessionMarker(profile: profile, interactiveProfile: interactiveProfile)
-                } else {
-                    marker = nil
-                }
-                do {
-                    try terminalLauncher.launch(command: command, preference: configuration.interactiveTerminal, activeSessionMarkerURL: marker)
-                } catch {
-                    if let marker { interactiveSessionRegistry.removeMarker(at: marker) }
-                    throw error
-                }
+                try terminalLauncher.launch(command: command, preference: configuration.interactiveTerminal)
                 if let alternate {
                     sshConnectionAttemptLedger.recordUserInitiatedAttempt(to: alternate)
                 } else {
@@ -600,9 +594,9 @@ final class AppState: ObservableObject {
 
     private func connectTunnelThroughHop(_ profile: TunnelProfile, token: UUID, options: SSHLaunchOptions) async {
         do {
-            let controlMaster = try await ensureHopReady(for: profile, resetLog: false, options: options)
+            let hop = try await ensureHopReady(for: profile, resetLog: false, options: options)
             guard pendingTunnelStartTokens[profile.id] == token else { return }
-            let tunnelProfile = JumpHostControlMasterFactory.profile(profile, through: controlMaster)
+            let tunnelProfile = JumpHostControlMasterFactory.profile(profile, through: hop.master)
             statuses[profile.id] = TunnelRuntimeStatus(profileID: profile.id, health: .connecting, message: "Starting tunnel through hop")
             lastProxyMessage = "\(profile.name): Starting tunnel through hop"
             pendingTunnelStartTokens[profile.id] = nil
@@ -620,13 +614,13 @@ final class AppState: ObservableObject {
         resetLog: Bool,
         options: SSHLaunchOptions,
         timeoutSeconds: TimeInterval = 120
-    ) async throws -> JumpHostControlMaster {
+    ) async throws -> (master: JumpHostControlMaster, pid: Int32) {
         let endpoint = try HopEndpointKey(profile: profile)
         let signature = HopSessionSignature(profile: profile, endpoint: endpoint)
-        func readyMaster() -> JumpHostControlMaster? {
-            guard let master = hopManager.controlMaster(for: profile.id),
-                  master.endpoint == endpoint, master.signature == signature else { return nil }
-            return master
+        func readyMaster() -> (master: JumpHostControlMaster, pid: Int32)? {
+            guard let hop = hopManager.readyConnection(for: profile.id),
+                  hop.master.endpoint == endpoint, hop.master.signature == signature else { return nil }
+            return hop
         }
         if let master = readyMaster() { return master }
 
@@ -706,18 +700,10 @@ final class AppState: ObservableObject {
         try? sshLogStore.clearLog(profileID: profileID)
     }
 
-    func activeHopInteractiveSessions() -> [ActiveInteractiveSSHSession] {
-        interactiveSessionRegistry.activeSessions()
-    }
-
     func activeQuitConnectionWarnings() -> [QuitConnectionWarning] {
-        let profileStatuses = configuration.profiles.map { profile in
-            ProfileStatusSnapshot(profile: profile, status: status(for: profile), hopStatus: hopStatus(for: profile))
-        }
-        return QuitConnectionWarningPolicy.warnings(
-            profiles: profileStatuses,
-            interactiveSessions: interactiveSessionRegistry.activeSessions(),
-            socks5Probe: { SOCKS5Probe.probe(port: $0, timeout: 1) }
+        QuitConnectionWarningPolicy.warnings(
+            connections: tunnelManager.connectionsToStopOnQuit() + hopManager.connectionsToStopOnQuit(),
+            activeSessionCount: interactiveSessionRegistry.activeSessionCount
         )
     }
 
@@ -756,21 +742,6 @@ final class AppState: ObservableObject {
         }
 
         throw NSError(domain: "AppState", code: 20, userInfo: [NSLocalizedDescriptionKey: "Could not find ssh-autotunnelctl helper in the app bundle"])
-    }
-
-    private func createHopInteractiveSessionMarker(
-        profile: TunnelProfile,
-        interactiveProfile: TunnelProfile
-    ) throws -> URL {
-        guard let jumpHost = normalizedJumpHost(for: interactiveProfile) else {
-            throw NSError(domain: "AppState", code: 33, userInfo: [NSLocalizedDescriptionKey: "Jump host is not configured"])
-        }
-        let session = ActiveInteractiveSSHSession(
-            profileID: profile.id,
-            profileName: profile.name,
-            jumpHost: jumpHost
-        )
-        return try interactiveSessionRegistry.createMarker(for: session)
     }
 
     func saveConfiguration() {

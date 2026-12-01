@@ -218,6 +218,9 @@ final class HopConnectionManagerTests: XCTestCase {
         XCTAssertEqual(manager.status(for: first.id)?.health, .healthy)
         XCTAssertEqual(manager.status(for: second.id)?.health, .healthy)
         XCTAssertEqual(manager.controlMaster(for: first.id)?.controlPath, manager.controlMaster(for: second.id)?.controlPath)
+        let warnings = manager.connectionsToStopOnQuit()
+        XCTAssertEqual(warnings.map(\.pid), [try XCTUnwrap(launcher.sessions.first).processIdentifier])
+        XCTAssertEqual(warnings.first?.profileName, [first.name, second.name].sorted().joined(separator: ", "))
 
         manager.stop(profileID: second.id)
         waitUntil("second profile detaches") {
@@ -620,6 +623,7 @@ final class HopConnectionManagerTests: XCTestCase {
             XCTAssertEqual(session.terminateCallCount, 0)
             manager.stop(profileID: last.id)
             waitUntil("last owner's stop failed") { manager.status(for: last.id)?.stopFailure == .processStillRunning }
+            XCTAssertEqual(manager.connectionsToStopOnQuit().map(\.pid), [session.processIdentifier])
             manager.stop(profileID: first.id, retryingPID: session.processIdentifier)
             XCTAssertEqual(manager.status(for: first.id)?.health, .stopped)
             XCTAssertEqual(session.forceKillCallCount, 1)
@@ -631,6 +635,7 @@ final class HopConnectionManagerTests: XCTestCase {
             session.exit(status: SIGKILL)
             if !outputBeforeExit { session.emit("Connection closed\r\n") }
             waitUntil("confirmed hop exit") { manager.status(for: last.id)?.health == .stopped }
+            XCTAssertTrue(manager.connectionsToStopOnQuit().isEmpty)
             XCTAssertNil(manager.status(for: last.id)?.stopFailure)
             assertNoReconnectAttempt(launcher, expectedCount: 1, timeout: 0.05)
         }

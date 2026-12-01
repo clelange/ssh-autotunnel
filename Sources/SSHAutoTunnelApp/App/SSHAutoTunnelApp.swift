@@ -130,18 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func quitWarningText(for connections: [QuitConnectionWarning]) -> String {
         let shownConnections = connections.prefix(5).map(\.displayLine)
-        var text = "SSH AutoTunnel detected active SSH connections or sessions.\n\n"
+        var text = "Quitting will stop these SSH AutoTunnel connections.\n\n"
         text += shownConnections.joined(separator: "\n")
         if connections.count > shownConnections.count {
             text += "\n...and \(connections.count - shownConnections.count) more"
         }
-        if connections.contains(where: { !$0.isAppOwnedConnection }) {
-            text += "\n\nQuitting will stop app-owned tunnels and hop connections. Untracked listeners or terminal sessions may remain and may need manual cleanup."
-        } else {
-            text += "\n\nQuitting will stop app-owned tunnels and hop connections."
+        if connections.contains(where: { $0.hopEndpoint != nil }) {
+            text += "\n\nTerminal sessions using these hops may disconnect."
         }
-        text += " Terminal sessions configured to share an app-owned hop master may also be disconnected."
-        text += "\n\nCancel to keep SSH AutoTunnel running."
         return text
     }
 }

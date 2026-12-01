@@ -136,6 +136,12 @@
 
 ## Validation Status
 
+### Quit warning ownership (2026-12-01)
+
+The quit dialog lists live SSH processes from the same tunnel and hop manager inventories used during shutdown. A pooled master appears once with its attached profiles. Interactive terminal commands hold a file lock scoped to their hop endpoint and master PID so an open shell after SSH exits cannot count as a dependent session. Legacy shell PID markers and independent SOCKS listeners no longer trigger the dialog.
+
+The 62 focused ownership, registry, tunnel, and hop tests passed. The full suite passed all 470 tests. With temporary app identities and homes, version 0.9.0 stayed open on Quit with a stale marker pointing to a live shell and all profiles stopped. The fixed build quit with the same marker and an independent SOCKS listener on the configured port. The separately launched loopback SSH client, shell, and listener all remained running. A separate fixed-app run with a live app-owned loopback SSH child waited for confirmation and kept the child running.
+
 ### Interactive SSH host picker (2026-12-01)
 
 The profile dashboard offers a searchable host picker beside Interactive SSH. It discovers literal aliases from the recursive OpenSSH configuration, groups them by source file, and lists files associated with the profile first. Selection and saved hosts persist per profile in local app preferences. The dashboard, sidebar, and menu bar launch the displayed destination. Alternate destinations use OpenSSH authentication, users, and ports, with the verified profile hop or Direct Network route as applicable.

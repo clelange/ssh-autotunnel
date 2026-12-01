@@ -25,21 +25,19 @@ enum InteractiveTerminalLaunchError: LocalizedError {
 struct InteractiveTerminalLauncher {
     func launch(
         command: SSHCommand,
-        preference: InteractiveTerminalPreference,
-        activeSessionMarkerURL: URL? = nil
+        preference: InteractiveTerminalPreference
     ) throws {
         switch preference.app {
         case .terminal:
-            try launchTerminal(command, activeSessionMarkerURL: activeSessionMarkerURL)
+            try launchTerminal(command)
         case .iTerm2:
-            try launchITerm2(command, activeSessionMarkerURL: activeSessionMarkerURL)
+            try launchITerm2(command)
         case .ghostty:
-            try launchGhostty(command, activeSessionMarkerURL: activeSessionMarkerURL)
+            try launchGhostty(command)
         case .custom:
             try launchCustom(
                 command,
-                applicationPath: preference.customApplicationPath,
-                activeSessionMarkerURL: activeSessionMarkerURL
+                applicationPath: preference.customApplicationPath
             )
         }
     }
@@ -54,12 +52,12 @@ struct InteractiveTerminalLauncher {
         }
     }
 
-    private func launchTerminal(_ command: SSHCommand, activeSessionMarkerURL: URL?) throws {
+    private func launchTerminal(_ command: SSHCommand) throws {
         guard let bundleIdentifier = InteractiveTerminalApp.terminal.bundleIdentifier,
               NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) != nil else {
             throw InteractiveTerminalLaunchError.terminalUnavailable(InteractiveTerminalApp.terminal.displayName)
         }
-        let scriptURL = try writeCommandScript(for: command, activeSessionMarkerURL: activeSessionMarkerURL)
+        let scriptURL = try writeCommandScript(for: command)
         do {
             try runOpen(arguments: ["-b", bundleIdentifier, scriptURL.path])
         } catch {
@@ -68,7 +66,7 @@ struct InteractiveTerminalLauncher {
         }
     }
 
-    private func launchITerm2(_ command: SSHCommand, activeSessionMarkerURL: URL?) throws {
+    private func launchITerm2(_ command: SSHCommand) throws {
         guard let bundleIdentifier = InteractiveTerminalApp.iTerm2.bundleIdentifier,
               NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) != nil else {
             throw InteractiveTerminalLaunchError.terminalUnavailable(InteractiveTerminalApp.iTerm2.displayName)
@@ -78,31 +76,30 @@ struct InteractiveTerminalLauncher {
             activate
             set newWindow to (create window with default profile)
             tell current session of newWindow
-                write text \(appleScriptString(shellSessionCommand(for: command, activeSessionMarkerURL: activeSessionMarkerURL)))
+                write text \(appleScriptString(shellSessionCommand(for: command)))
             end tell
         end tell
         """
         try runAppleScript(script)
     }
 
-    private func launchGhostty(_ command: SSHCommand, activeSessionMarkerURL: URL?) throws {
+    private func launchGhostty(_ command: SSHCommand) throws {
         guard let bundleIdentifier = InteractiveTerminalApp.ghostty.bundleIdentifier,
               let applicationURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
             throw InteractiveTerminalLaunchError.terminalUnavailable(InteractiveTerminalApp.ghostty.displayName)
         }
-        try runOpen(arguments: ["-n", applicationURL.path, "--args"] + terminalEmulatorArguments(for: command, activeSessionMarkerURL: activeSessionMarkerURL))
+        try runOpen(arguments: ["-n", applicationURL.path, "--args"] + terminalEmulatorArguments(for: command))
     }
 
     private func launchCustom(
         _ command: SSHCommand,
-        applicationPath: String,
-        activeSessionMarkerURL: URL?
+        applicationPath: String
     ) throws {
         let trimmedPath = applicationPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty, FileManager.default.fileExists(atPath: trimmedPath) else {
             throw InteractiveTerminalLaunchError.customApplicationMissing
         }
-        try runOpen(arguments: ["-n", trimmedPath, "--args"] + terminalEmulatorArguments(for: command, activeSessionMarkerURL: activeSessionMarkerURL))
+        try runOpen(arguments: ["-n", trimmedPath, "--args"] + terminalEmulatorArguments(for: command))
     }
 
     private func runAppleScript(_ source: String) throws {
@@ -136,19 +133,19 @@ struct InteractiveTerminalLauncher {
         }
     }
 
-    private func terminalEmulatorArguments(for command: SSHCommand, activeSessionMarkerURL: URL?) -> [String] {
+    private func terminalEmulatorArguments(for command: SSHCommand) -> [String] {
         [
             "-e",
             "/bin/zsh",
             "-lc",
-            shellSessionCommand(for: command, activeSessionMarkerURL: activeSessionMarkerURL)
+            shellSessionCommand(for: command)
         ]
     }
 
-    private func writeCommandScript(for command: SSHCommand, activeSessionMarkerURL: URL?) throws -> URL {
+    private func writeCommandScript(for command: SSHCommand) throws -> URL {
         let scriptURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SSHAutoTunnel-\(UUID().uuidString).command")
-        let source = "#!/bin/zsh\n\(shellSessionCommand(for: command, cleanupPath: scriptURL.path, activeSessionMarkerURL: activeSessionMarkerURL))\n"
+        let source = "#!/bin/zsh\n\(shellSessionCommand(for: command, cleanupPath: scriptURL.path))\n"
         try source.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
         return scriptURL
@@ -156,26 +153,11 @@ struct InteractiveTerminalLauncher {
 
     private func shellSessionCommand(
         for command: SSHCommand,
-        cleanupPath: String? = nil,
-        activeSessionMarkerURL: URL? = nil
+        cleanupPath: String? = nil
     ) -> String {
-        let markerPath = activeSessionMarkerURL?.path
-        var lines: [String] = []
-        if let markerPath {
-            lines.append("ssh_autotunnel_marker=\(SSHCommand.shellQuoted(markerPath))")
-            lines.append("ssh_autotunnel_marker_pid=\"${ssh_autotunnel_marker%.json}.pid\"")
-            lines.append("umask 077")
-            lines.append("printf '%d\\n' \"$$\" > \"$ssh_autotunnel_marker_pid\"")
-            lines.append("trap 'rm -f \"$ssh_autotunnel_marker\" \"$ssh_autotunnel_marker_pid\"' EXIT INT TERM HUP")
-        }
-        lines += [
+        var lines = [
             command.shellCommand,
             "ssh_autotunnel_status=$?",
-        ]
-        if markerPath != nil {
-            lines.append("rm -f \"$ssh_autotunnel_marker\" \"$ssh_autotunnel_marker_pid\"")
-        }
-        lines += [
             "printf '\\nSSH session ended with exit status %d. Press Ctrl-D to close this window.\\n' \"$ssh_autotunnel_status\""
         ]
         if let cleanupPath {
